@@ -11,7 +11,16 @@ Version for Runnerty 4.
 - A command that the client does not have fails the process before connecting to the server (with the same message, `Invalid or missing command`). `connect`, `end`, `on` and `removeListener`, which open or close the connection, are not commands.
 - Tests (`npm test`), against an SFTP server in the test (ssh2's `Server` on a temporary folder): every command, the connection (password, private key with passphrase, `user`, port as a text), errors and retries.
 
+### New
+
+- **`hostFingerprint`**: the SHA256 fingerprint of the key of the server. With it, the connection is only made to a server that has that key. Without it the key is not checked, as before (see the README).
+- `schema.json`: `command` is not limited by a keyword that nothing applied, and `remotePath`, which nothing read, is not there.
+
 ### Bug fixes
+
+- **A killed process closes its connection.** Killed by its timeout or by a stop of its chain, the command went on. With `retries`, when the connection of the killed attempt was closed at last, it failed the process that the retry had ended well and removed the file that the retry had downloaded. The kill closes the connection now, and what a killed attempt does later touches neither the process nor the file of the retry.
+- **A command that worked is not failed by an error while closing the connection** (a GET removed the file it had just downloaded).
+- **Another method of the client is found whatever the case of its name** (`fastGet`, `fastPut`, `uploadDir`, `downloadDir`): only the names in lower case (`exists`, `stat`) were.
 
 - **An error of the connection in the middle of a command ends the process once.** 3.x also listened to the errors of the connection itself: the same error ended the process twice, and with `retries` it started two retries at the same time.
 - **A `GET` that fails no longer leaves an empty local file** (a file that was there before is not removed).

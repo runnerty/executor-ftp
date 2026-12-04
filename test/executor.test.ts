@@ -33,6 +33,7 @@ beforeEach(() => {
   }
   server.publicKey = undefined;
   server.cutOn = undefined;
+  server.stallReads = false;
 });
 
 const config = (): Record<string, unknown> => ({
@@ -357,5 +358,54 @@ describe('retries', () => {
     await sleep(100);
     assert.deepEqual(state, { ended: 0, errored: 3, retried: 2 });
     assert.match(process.err_output, /No such file/);
+  });
+});
+
+describe('kill', () => {
+  // A timeout with action "error" and a retry: the killed download must be stopped, and when its connection
+  // closes it must neither fail the process, which the retry ended well, nor remove the file that the retry wrote.
+  test('a killed GET closes its connection, and does not undo the retry', async () => {
+    const content = crypto.randomBytes(64 * 1024).toString('hex');
+    remote('big.bin', content);
+    server.stallReads = true;
+    const target = local('big.bin');
+    const { executor, state, settled } = run(
+      { command: 'get', sourcePath: '/big.bin', destinationPath: target },
+      { retries: 1, retry_delay: '150ms' }
+    );
+    await sleep(150);
+    await executor.killMain('timeout', { end: 'error' });
+    await sleep(60);
+    // (the connection of the killed attempt is closed, and what it had created is removed)
+    assert.equal(server.open, 0);
+    assert.equal(fs.existsSync(target), false);
+    assert.equal(await settled, 'resolved');
+    await sleep(200);
+    assert.deepEqual(state, { ended: 1, errored: 1, retried: 1 });
+    assert.equal(fs.readFileSync(target, 'utf8'), content);
+  });
+});
+
+describe('the key of the server', () => {
+  test('with hostFingerprint, the server must have that key', async () => {
+    remote('a.txt', 'x');
+    const right = run({ command: 'list', sourcePath: '/' }, {}, { ...config(), hostFingerprint: server.fingerprint });
+    assert.equal(await right.settled, 'resolved');
+
+    const other = 'SHA256:' + crypto.createHash('sha256').update('another key').digest('base64').replace(/=+$/, '');
+    const wrong = run({ command: 'list', sourcePath: '/' }, {}, { ...config(), hostFingerprint: other });
+    assert.equal(await wrong.settled, 'rejected');
+    assert.match(wrong.process.err_output, /host key|fingerprint/i);
+    assert.deepEqual(wrong.state, { ended: 0, errored: 1, retried: 0 });
+  });
+});
+
+describe('other methods of the client', () => {
+  test('a method with capitals in its name is found: fastGet', async () => {
+    remote('f.txt', 'fast');
+    const target = local('f.txt');
+    const { settled } = run({ command: 'fastGet', sourcePath: '/f.txt', destinationPath: target });
+    assert.equal(await settled, 'resolved');
+    assert.equal(fs.readFileSync(target, 'utf8'), 'fast');
   });
 });

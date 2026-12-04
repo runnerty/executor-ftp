@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any --
    `addtionalOptions` are the options of ssh2-sftp-client for each command, as the plan gives them, and the
    other commands of the client are called by their name. */
+import crypto = require('crypto');
 import fs = require('fs');
 import SftpClient = require('ssh2-sftp-client');
 import { Executor } from '@runnerty/module-core';
@@ -21,6 +22,11 @@ interface FtpParams {
   privateKeyPath?: string;
   passphrase?: string;
   readyTimeout?: number;
+  /**
+   * The SHA256 fingerprint of the key of the server, as OpenSSH shows it (`SHA256:...`). With it, the connection
+   * is only made to a server that has that key. Without it, the key of the server is not checked.
+   */
+  hostFingerprint?: string;
 
   /** get, put, list, mkdir, rmdir, delete, rename, chmod (in any case), or another method of the client. */
   command?: string;
@@ -37,6 +43,26 @@ interface FtpParams {
 /** Methods of the client that are not commands: they open and close the connection. */
 const NOT_COMMANDS = new Set(['connect', 'end', 'on', 'removelistener', 'constructor']);
 
+/** The methods of the client by their name in lower case: a command is written in any case (GET, fastGet). */
+const CLIENT_METHODS = new Map(
+  Object.getOwnPropertyNames(SftpClient.prototype)
+    .filter(name => typeof (SftpClient.prototype as any)[name] === 'function')
+    .map(name => [name.toLowerCase(), name])
+);
+
+/** The fingerprint of a key as OpenSSH writes it, without `SHA256:` nor the padding. */
+const fingerprintOf = (key: Buffer): string =>
+  crypto.createHash('sha256').update(key).digest('base64').replace(/=+$/, '');
+
+/**
+ * One execution of the process: a retry is another one. A killed execution is marked as ended and its
+ * connection is closed, so what it was doing neither goes on nor ends the process (or the retry) later.
+ */
+interface Attempt {
+  ended: boolean;
+  sftp?: SftpClient;
+}
+
 /** The `recursive` of mkdir and rmdir: its own param, or in `addtionalOptions` (as a boolean or as a property). */
 function recursiveOf(options: FtpParams): boolean {
   if (typeof options.recursive === 'boolean') return options.recursive;
@@ -48,12 +74,26 @@ function recursiveOf(options: FtpParams): boolean {
 }
 
 class FTPExecutor extends Executor<FtpParams> {
+  /** The execution that is running (or the last one). */
+  attempt?: Attempt;
+
+  /** Killed (its timeout, or its chain stopped): the connection is closed, and with it the command. */
+  override kill(params: FtpParams, reason?: unknown, options?: EndOptions): void | Promise<void> {
+    const attempt = this.attempt;
+    if (attempt) {
+      attempt.ended = true;
+      attempt.sftp?.end().catch(() => undefined);
+    }
+    return super.kill(params, reason, options);
+  }
+
   override async exec(params: FtpParams): Promise<void> {
     // The process ends once per execution: a retry is another execution, with its own state.
-    let ended = false;
+    const attempt: Attempt = { ended: false };
+    this.attempt = attempt;
     const finish = (options: EndOptions): void => {
-      if (ended) return;
-      ended = true;
+      if (attempt.ended) return;
+      attempt.ended = true;
       this.end(options);
     };
     const fail = (message: string): void => finish({ end: 'error', messageLog: message, err_output: message });
@@ -83,10 +123,25 @@ class FTPExecutor extends Executor<FtpParams> {
     }
 
     // Before connecting: a command that the client does not have.
-    if (!command || NOT_COMMANDS.has(command) || typeof (SftpClient.prototype as any)[command] !== 'function') {
+    const method = command && !NOT_COMMANDS.has(command) ? CLIENT_METHODS.get(command) : undefined;
+    if (!method) {
       fail(`Invalid or missing command: ${command}`);
       return;
     }
+
+    // The key that the server must have, if the config says which one:
+    const expected = options.hostFingerprint
+      ? String(options.hostFingerprint)
+          .replace(/^SHA256:/i, '')
+          .replace(/=+$/, '')
+      : undefined;
+    let hostKeyRefused = '';
+    const hostVerifier = (key: Buffer): boolean => {
+      const actual = fingerprintOf(key);
+      if (actual === expected) return true;
+      hostKeyRefused = `the host key of the server (SHA256:${actual}) is not the one of hostFingerprint`;
+      return false;
+    };
 
     // A local file that a failed GET creates is removed (one that was there before is left).
     const getTarget = command === 'get' && typeof options.destinationPath === 'string' ? options.destinationPath : '';
@@ -94,9 +149,11 @@ class FTPExecutor extends Executor<FtpParams> {
 
     // An error of the connection while no command is waiting for it (one that is waiting gets it as its error).
     const sftp = new SftpClient('runnerty', { error: err => fail(`Error ftp: ${err}`) });
+    attempt.sftp = sftp;
 
     try {
       await sftp.connect({
+        ...(expected ? { hostVerifier } : {}),
         host: options.host,
         port: options.port as number | undefined,
         username: options.username,
@@ -142,7 +199,7 @@ class FTPExecutor extends Executor<FtpParams> {
           break;
         default:
           // Another method of the client, by its name (exists, stat...), as 3.x called it:
-          data = await (sftp as any)[command](
+          data = await (sftp as any)[method](
             options.sourcePath,
             options.destinationPath,
             options.useCompression,
@@ -151,7 +208,8 @@ class FTPExecutor extends Executor<FtpParams> {
           );
       }
 
-      await sftp.end();
+      // (the command worked: an error while closing the connection does not undo it)
+      await sftp.end().catch(() => undefined);
 
       finish({
         end: 'end',
@@ -164,8 +222,9 @@ class FTPExecutor extends Executor<FtpParams> {
       } catch {
         // (the connection may not be open)
       }
-      if (getCreates) fs.rmSync(getTarget, { force: true });
-      fail(`Error ftp connection: ${err}`);
+      // (unless a retry has started by now: the file is the one that it is writing)
+      if (getCreates && this.attempt === attempt) fs.rmSync(getTarget, { force: true });
+      fail(`Error ftp connection: ${hostKeyRefused || err}`);
     }
   }
 }

@@ -66,7 +66,27 @@ Notas:
 ```
 
 ### Connection:
-Connection config you will see [here](https://github.com/mscdex/ssh2#user-content-client-methods)
+
+The config of the executor gives the connection: `host`, `port`, `username` (or `user`), `password`, `privateKey` or `privateKeyPath`, `passphrase`, `readyTimeout` (milliseconds to connect) and `hostFingerprint`. Other options of [ssh2](https://github.com/mscdex/ssh2#client-methods) are not passed to it.
+
+**The key of the server.** Without `hostFingerprint` the key of the server is not checked: the connection is made to whatever answers on that host and port, which then receives the password. Give the SHA256 fingerprint of the server, as OpenSSH shows it, and the process fails when the server has another key:
+
+```json
+{
+  "id": "ftp_default",
+  "type": "@runnerty-executor-ftp",
+  "host": "sftp.example.com",
+  "username": "myuser",
+  "privateKeyPath": "/privateKeys/myPrivateKey.pem",
+  "hostFingerprint": "SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8"
+}
+```
+
+```bash
+ssh-keyscan -t ed25519 sftp.example.com | ssh-keygen -lf -
+```
+
+**Timeouts.** Only the connection has a time limit (`readyTimeout`). A command on a server that stops answering goes on until the `timeout` of the process, which closes the connection.
 
 ### Commands
 * get: download a file.

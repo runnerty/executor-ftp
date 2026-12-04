@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -21,6 +22,14 @@ export class SftpServer {
   publicKey: string | undefined;
   /** The request on which the server resets the connection (once). */
   cutOn: CutOn;
+  /** The next connection that reads a file gets no answer to its reads, as a server that hangs (once). */
+  stallReads = false;
+  /** The sha256 fingerprint of the key of the server, as OpenSSH shows it. */
+  get fingerprint(): string {
+    const key = utils.parseKey(this.hostKey);
+    if (key instanceof Error || Array.isArray(key)) throw new Error('host key');
+    return 'SHA256:' + crypto.createHash('sha256').update(key.getPublicSSH()).digest('base64').replace(/=+$/, '');
+  }
   /** How many connections were opened, and how many are open. */
   connections = 0;
   open = 0;
@@ -119,8 +128,14 @@ export class SftpServer {
         sftp.handle(reqId, newHandle({ fd: fs.openSync(this.local(filename), mode) }));
       })
     );
+    let stalled = false;
     sftp.on('READ', (reqId, handle, offset, length) => {
       if (cut('READ')) return;
+      if (this.stallReads) {
+        this.stallReads = false;
+        stalled = true;
+      }
+      if (stalled) return;
       run(reqId, () => {
         const buffer = Buffer.alloc(length);
         const read = fs.readSync(handleOf(handle)?.fd as number, buffer, 0, length, offset);
