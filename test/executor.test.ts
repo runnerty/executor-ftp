@@ -6,6 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { utils } from 'ssh2';
+import SftpClient = require('ssh2-sftp-client');
 import type { ExecutorProcess } from '@runnerty/module-core';
 import FTPExecutor = require('../src/index');
 import { SftpServer } from './sftp-server';
@@ -472,6 +473,37 @@ describe('the key of the server', () => {
 });
 
 describe('other methods of the client', () => {
+  // A stream that the client gives is read by nobody: its error was an error of nobody, which stops Runnerty.
+  test('a method that gives a stream, or an internal one of the client, is not a command', async () => {
+    remote('f.txt', 'kept');
+    const before = server.connections;
+    for (const command of ['createReadStream', 'CREATEWRITESTREAM', '_put', 'fmtError', 'debugMsg']) {
+      const { settled, process } = run({ command, sourcePath: '/f.txt' });
+      assert.equal(await settled, 'rejected', command);
+      assert.equal(process.err_output, `Invalid or missing command: ${command.toLowerCase()}`);
+    }
+    await sleep(100);
+    assert.equal(server.connections, before);
+    assert.equal(fs.readFileSync(remote('f.txt'), 'utf8'), 'kept');
+  });
+
+  test('the options of another method are its third argument: `useCompression`', async t => {
+    remote('f.txt', 'fast');
+    const target = local('f.txt');
+    const fastGet = t.mock.method(SftpClient.prototype, 'fastGet');
+    const options = { concurrency: 1, chunkSize: 16384 };
+    const { settled, process } = run({
+      command: 'FASTGET',
+      sourcePath: '/f.txt',
+      destinationPath: target,
+      useCompression: options,
+      addtionalOptions: { concurrency: 8 }
+    });
+    assert.equal(await settled, 'resolved', process.err_output);
+    assert.deepEqual(fastGet.mock.calls[0].arguments.slice(0, 3), ['/f.txt', target, options]);
+    assert.equal(fs.readFileSync(target, 'utf8'), 'fast');
+  });
+
   test('a method with capitals in its name is found: fastGet', async () => {
     remote('f.txt', 'fast');
     const target = local('f.txt');

@@ -91,14 +91,66 @@ It is the SHA256 fingerprint, with or without `SHA256:` (an MD5 fingerprint is n
 **Timeouts.** Only the connection has a time limit (`readyTimeout`). A command on a server that stops answering goes on until the `timeout` of the process, which closes the connection.
 
 ### Commands
-* get: download a file.
-* put: upload a file.
-* mkdir: create a new directory.
-* rmdir: remove the directory or file.
-* delete: delete file.
-* rename: rename sourcePath to destinationPath.
-* chmod: modify rights to destinationPath file.
-* list: retrieves a directory listing.
+
+`command` is written in any case (`GET`, `get`).
+
+| Command  | What it does                                                           | Other params                                                   |
+| :------- | :--------------------------------------------------------------------- | :------------------------------------------------------------- |
+| `get`    | Downloads the remote file `sourcePath` to the local `destinationPath`. | `addtionalOptions`: the options of `get` of the client         |
+| `put`    | Uploads the local file `sourcePath` to the remote `destinationPath`.   | `addtionalOptions`: the options of `put` of the client         |
+| `list`   | Lists the remote directory `sourcePath`.                               |                                                                |
+| `mkdir`  | Creates the remote directory `destinationPath`.                        | `recursive`                                                    |
+| `rmdir`  | Removes the remote directory `destinationPath`.                        | `recursive`                                                    |
+| `delete` | Deletes the remote file `destinationPath`.                             | `addtionalOptions: true`: a file that is not there is no error |
+| `rename` | Renames the remote `sourcePath` to `destinationPath`.                  |                                                                |
+| `chmod`  | Changes the mode of the remote `destinationPath`.                      | `mode`                                                         |
+
+Their params:
+
+| Param              | Type              | Description |
+| :----------------- | :---------------- | :---------- |
+| `sourcePath`       | string            | The file or directory that the command reads. |
+| `destinationPath`  | string            | The file or directory that the command writes, creates, changes or removes. |
+| `recursive`        | boolean           | `mkdir`: it also creates the directories above that are missing. `rmdir`: it also removes what the directory has in it. `false` by default. |
+| `mode`             | string or number  | `chmod`: as a text, the mode in octal (`"644"`); as a number, the number as it is (`420`, which is 644 in octal). JSON has no octal numbers: write it as a text. |
+| `addtionalOptions` | object or boolean | (The name is written like this, without the `i`: `additionalOptions` is not read.) `get` and `put`: the options of the client (`readStreamOptions`, `writeStreamOptions`, `pipeOptions`). `delete`: `true`, so that a file that is not there is not an error. `mkdir` and `rmdir`: `true`, or `{ "recursive": true }`, is the same as `recursive`. |
+| `useCompression`   | object            | Only for the other methods of the client (below): their third argument, which is their options. |
+
+```json
+{
+  "id": "ftp_default",
+  "command": "mkdir",
+  "destinationPath": "/remote/2026/12/reports",
+  "recursive": true
+}
+```
+
+```json
+{
+  "id": "ftp_default",
+  "command": "chmod",
+  "destinationPath": "/remote/sample_file.txt",
+  "mode": "644"
+}
+```
+
+#### Other methods of the client
+
+Any other method of [ssh2-sftp-client](https://github.com/theophilusx/ssh2-sftp-client#documentation) is a command too, by its name in any case: `exists`, `stat`, `lstat`, `realPath`, `cwd`, `fastGet`, `fastPut`, `uploadDir`, `downloadDir`, `rcopy` and `posixRename`. What the method gives back is the data of the process (`exists` gives `d`, `-` or `l`, or `false` when the path is not there).
+
+The method is called with `sourcePath` as its first argument, `destinationPath` as the second one and `useCompression` as the third one (the names are the ones of 3.x). So `sourcePath` is the remote path of `exists` and `stat`, and the local file or directory of `fastPut` and `uploadDir`; and the options of `fastGet`, `fastPut`, `uploadDir` and `downloadDir` are given in `useCompression`, not in `addtionalOptions`:
+
+```json
+{
+  "id": "ftp_default",
+  "command": "uploadDir",
+  "sourcePath": "./reports",
+  "destinationPath": "/remote/reports",
+  "useCompression": { "useFastput": true }
+}
+```
+
+The methods that open or close the connection (`connect`, `end`), the ones that give a stream (`createReadStream`, `createWriteStream`) and the ones that the client keeps for itself are not commands: the process fails with `Invalid or missing command`.
 
 ### Output (Process values):
 * `PROCESS_EXEC_DATA_OUTPUT`: Response output data.

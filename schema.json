@@ -74,11 +74,15 @@
         },
         "mode": {
           "type": ["string", "number"],
-          "description": "Modo para chmod (por ejemplo, 0o644 o '644')"
+          "description": "Mode for chmod: as a text, in octal ('644'); as a number, the number as it is (420)"
         },
         "addtionalOptions": {
           "type": ["object", "boolean"],
           "description": "Opciones adicionales (mantiene nombre legado)"
+        },
+        "useCompression": {
+          "type": ["object", "boolean"],
+          "description": "Third argument of the other methods of the client (legacy name): the options of fastGet, fastPut, uploadDir and downloadDir"
         }
       }
     }

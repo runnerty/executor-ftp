@@ -14,7 +14,8 @@ Version for Runnerty 4.
 ### New
 
 - **`hostFingerprint`**: the SHA256 fingerprint of the key of the server. With it, the connection is only made to a server that has that key. Without it the key is not checked, as before (see the README).
-- `schema.json`: `command` is not limited by a keyword that nothing applied, and `remotePath`, which nothing read, is not there.
+- `schema.json`: `command` is not limited by a keyword that nothing applied, and `remotePath`, which nothing read, is not there. `useCompression`, which the code reads (it is the third argument of the other methods of the client: the options of `fastGet`, `uploadDir`...), is there.
+- README: every command with its params (`recursive`, `mode`, `addtionalOptions`), and the other methods of the client that are commands, with how they are called.
 
 ### Bug fixes
 
@@ -23,6 +24,7 @@ Version for Runnerty 4.
 - **A `hostFingerprint` that is not a fingerprint fails the process.** An empty `hostFingerprint`, or `SHA256:` alone (an expression whose value is missing, for example), turned the check off without a word: the connection was made to whatever server answered, which got the password. An MD5 fingerprint failed as if the server had another key. When it is given, it must be the SHA256 fingerprint as OpenSSH shows it (with or without `SHA256:`; the spaces around it are ignored): otherwise the process fails before connecting, with a message that says so.
 - **A command that worked is not failed by an error while closing the connection** (a GET removed the file it had just downloaded).
 - **`EXISTS` of a file that is not there gives `false`** as the data of the process (with `@runnerty/module-core` 4, which no longer turns it into an empty text).
+- **`createReadStream` and `createWriteStream` are not commands.** They are methods of the client, so they were taken as commands: the stream that they give was read by nobody, and its error when the connection closed was an error of nobody, which stopped Runnerty (`createWriteStream` emptied the remote file). Like the methods that the client keeps for itself (`fmtError`, the ones that start with `_`), they fail the process before connecting, with `Invalid or missing command`.
 - **Another method of the client is found whatever the case of its name** (`fastGet`, `fastPut`, `uploadDir`, `downloadDir`): only the names in lower case (`exists`, `stat`) were.
 
 - **An error of the connection in the middle of a command ends the process once.** 3.x also listened to the errors of the connection itself: the same error ended the process twice, and with `retries` it started two retries at the same time.

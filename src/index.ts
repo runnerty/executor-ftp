@@ -37,17 +37,33 @@ interface FtpParams {
   mode?: number | string;
   /** (sic: the name of 3.x) The options of ssh2-sftp-client for the command. */
   addtionalOptions?: any;
+  /** (the name of 3.x) The third argument of another method of the client: the options of fastGet, uploadDir... */
   useCompression?: unknown;
+  /** (the name of 3.x) The fourth argument of another method of the client: none of them takes one now. */
   encoding?: unknown;
 }
 
-/** Methods of the client that are not commands: they open and close the connection. */
-const NOT_COMMANDS = new Set(['connect', 'end', 'on', 'removelistener', 'constructor']);
+/**
+ * Methods of the client that are not commands: they open and close the connection, or they give a stream, which
+ * nobody here would read (and an error of that stream would be of nobody: it would stop Runnerty), or they are
+ * the client's own helpers (as are the ones whose name starts with `_`).
+ */
+const NOT_COMMANDS = new Set([
+  'connect',
+  'end',
+  'on',
+  'removelistener',
+  'constructor',
+  'createreadstream',
+  'createwritestream',
+  'fmterror',
+  'debugmsg'
+]);
 
 /** The methods of the client by their name in lower case: a command is written in any case (GET, fastGet). */
 const CLIENT_METHODS = new Map(
   Object.getOwnPropertyNames(SftpClient.prototype)
-    .filter(name => typeof (SftpClient.prototype as any)[name] === 'function')
+    .filter(name => !name.startsWith('_') && typeof (SftpClient.prototype as any)[name] === 'function')
     .map(name => [name.toLowerCase(), name])
 );
 
