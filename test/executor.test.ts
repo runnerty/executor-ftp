@@ -1,0 +1,361 @@
+import { test, describe, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { utils } from 'ssh2';
+import type { ExecutorProcess } from '@runnerty/module-core';
+import FTPExecutor = require('../src/index');
+import { SftpServer } from './sftp-server';
+
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'runnerty-ftp-test-'));
+const remoteRoot = path.join(work, 'remote');
+const localDir = path.join(work, 'local');
+const server = new SftpServer(remoteRoot);
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+before(async () => {
+  server.password = crypto.randomBytes(12).toString('hex');
+  await server.start();
+});
+
+after(async () => {
+  await server.stop();
+  fs.rmSync(work, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  for (const dir of [remoteRoot, localDir]) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  server.publicKey = undefined;
+  server.cutOn = undefined;
+});
+
+const config = (): Record<string, unknown> => ({
+  id: 'ftp_default',
+  type: '@runnerty-executor-ftp',
+  host: '127.0.0.1',
+  port: server.port,
+  username: server.username,
+  password: server.password
+});
+
+// Drives the executor the way runnerty does: execMain(resolve, reject), and a retry after an error.
+function run(
+  exec: Record<string, unknown>,
+  over: Partial<ExecutorProcess> = {},
+  executorConfig: Record<string, unknown> = config()
+) {
+  const state = { ended: 0, errored: 0, retried: 0 };
+  const proc: ExecutorProcess = {
+    id: 'P',
+    name: 'P',
+    uId: 'P_uid',
+    exec: { id: 'ftp_default', ...exec },
+    values: () => ({}),
+    loadExecutorConfig: () => Promise.resolve(executorConfig),
+    end: async () => {
+      state.ended++;
+    },
+    error: async () => {
+      state.errored++;
+    },
+    retry: () => {
+      state.retried++;
+    },
+    time_out: () => {},
+    ...over
+  };
+  const executor = new FTPExecutor({
+    logger: { log: () => {} },
+    checkExecutorParams: () => {},
+    runtime: {},
+    process: proc
+  });
+  const settled = new Promise<string>(resolve => {
+    executor.execMain(
+      () => resolve('resolved'),
+      () => resolve('rejected')
+    );
+  });
+  return { executor, process: proc as any, state, settled };
+}
+
+const remote = (p: string, content?: string): string => {
+  const file = path.join(remoteRoot, p);
+  if (content !== undefined) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  }
+  return file;
+};
+
+const local = (name: string, content?: string | Buffer): string => {
+  const file = path.join(localDir, name);
+  if (content !== undefined) fs.writeFileSync(file, content);
+  return file;
+};
+
+describe('commands', () => {
+  test('PUT uploads a file', async () => {
+    const { settled, state, process } = run({
+      command: 'PUT',
+      sourcePath: local('sample.txt', 'hello'),
+      destinationPath: '/remote_sample.txt'
+    });
+    assert.equal(await settled, 'resolved', process.err_output);
+    assert.deepEqual(state, { ended: 1, errored: 0, retried: 0 });
+    assert.equal(fs.readFileSync(remote('remote_sample.txt'), 'utf8'), 'hello');
+    assert.match(process.data_output, /remote_sample\.txt/);
+  });
+
+  test('a big file goes and comes back whole', async () => {
+    const content = crypto.randomBytes(3 * 1024 * 1024 + 7);
+    const up = run({ command: 'put', sourcePath: local('big.bin', content), destinationPath: '/big.bin' });
+    assert.equal(await up.settled, 'resolved', up.process.err_output);
+    const down = run({ command: 'get', sourcePath: '/big.bin', destinationPath: local('big.down.bin') });
+    assert.equal(await down.settled, 'resolved', down.process.err_output);
+    assert.ok(fs.readFileSync(local('big.down.bin')).equals(content));
+  });
+
+  test('GET downloads a file', async () => {
+    remote('dir/file.txt', 'remote content');
+    const { settled, process } = run({
+      command: 'get',
+      sourcePath: '/dir/file.txt',
+      destinationPath: local('file.txt')
+    });
+    assert.equal(await settled, 'resolved', process.err_output);
+    assert.equal(fs.readFileSync(local('file.txt'), 'utf8'), 'remote content');
+  });
+
+  test('LIST gives the files of a folder, also as values', async () => {
+    remote('remoteDir/a.txt', 'aaa');
+    fs.mkdirSync(remote('remoteDir/sub'));
+    const { settled, process } = run({ command: 'LIST', sourcePath: './remoteDir/' });
+    assert.equal(await settled, 'resolved', process.err_output);
+    const list = JSON.parse(process.data_output);
+    const byName = Object.fromEntries(list.map((f: any) => [f.name, f]));
+    assert.deepEqual(Object.keys(byName).sort(), ['a.txt', 'sub']);
+    assert.equal(byName['a.txt'].type, '-');
+    assert.equal(byName['a.txt'].size, 3);
+    assert.equal(byName.sub.type, 'd');
+    const index = list.findIndex((f: any) => f.name === 'a.txt');
+    assert.equal(process.extra_output[`PROCESS_EXEC_${index}_NAME`], 'a.txt');
+    assert.equal(process.extra_output[`PROCESS_EXEC_${index}_SIZE`], 3);
+  });
+
+  test('MKDIR, recursive by its param or by addtionalOptions', async () => {
+    const one = run({ command: 'mkdir', destinationPath: '/a/b/c', recursive: true });
+    assert.equal(await one.settled, 'resolved', one.process.err_output);
+    assert.ok(fs.statSync(remote('a/b/c')).isDirectory());
+    const two = run({ command: 'mkdir', destinationPath: '/x/y', addtionalOptions: true });
+    assert.equal(await two.settled, 'resolved', two.process.err_output);
+    assert.ok(fs.statSync(remote('x/y')).isDirectory());
+    const three = run({ command: 'mkdir', destinationPath: '/p/q', addtionalOptions: { recursive: true } });
+    assert.equal(await three.settled, 'resolved', three.process.err_output);
+    assert.ok(fs.statSync(remote('p/q')).isDirectory());
+    const notRecursive = run({ command: 'mkdir', destinationPath: '/m/n' });
+    assert.equal(await notRecursive.settled, 'rejected');
+  });
+
+  test('RMDIR, recursive', async () => {
+    remote('tree/sub/file.txt', 'x');
+    const { settled, process } = run({ command: 'rmdir', destinationPath: '/tree', recursive: true });
+    assert.equal(await settled, 'resolved', process.err_output);
+    assert.equal(fs.existsSync(remote('tree')), false);
+  });
+
+  test('DELETE a file, and one that is not there with notFoundOK', async () => {
+    remote('del.txt', 'x');
+    const one = run({ command: 'delete', destinationPath: '/del.txt' });
+    assert.equal(await one.settled, 'resolved', one.process.err_output);
+    assert.equal(fs.existsSync(remote('del.txt')), false);
+    const missing = run({ command: 'delete', destinationPath: '/del.txt' });
+    assert.equal(await missing.settled, 'rejected');
+    const missingOk = run({ command: 'delete', destinationPath: '/del.txt', addtionalOptions: true });
+    assert.equal(await missingOk.settled, 'resolved', missingOk.process.err_output);
+  });
+
+  test('RENAME', async () => {
+    remote('old.txt', 'x');
+    const { settled, process } = run({ command: 'rename', sourcePath: '/old.txt', destinationPath: '/new.txt' });
+    assert.equal(await settled, 'resolved', process.err_output);
+    assert.equal(fs.readFileSync(remote('new.txt'), 'utf8'), 'x');
+  });
+
+  test('CHMOD', async () => {
+    remote('mode.txt', 'x');
+    const { settled, process } = run({ command: 'chmod', destinationPath: '/mode.txt', mode: '600' });
+    assert.equal(await settled, 'resolved', process.err_output);
+    assert.equal(fs.statSync(remote('mode.txt')).mode & 0o777, 0o600);
+  });
+
+  test('another method of the client by its name: EXISTS', async () => {
+    remote('here.txt', 'x');
+    const here = run({ command: 'EXISTS', sourcePath: '/here.txt' });
+    assert.equal(await here.settled, 'resolved', here.process.err_output);
+    assert.equal(here.process.data_output, '-');
+    const gone = run({ command: 'exists', sourcePath: '/gone.txt' });
+    assert.equal(await gone.settled, 'resolved', gone.process.err_output);
+    assert.equal(gone.process.data_output, '');
+  });
+});
+
+describe('connection', () => {
+  test('`user` is `username`, and the port can be a text', async () => {
+    remote('a.txt', 'x');
+    const { username, port, ...rest } = config();
+    const { settled, process } = run(
+      { command: 'exists', sourcePath: '/a.txt' },
+      {},
+      {
+        ...rest,
+        user: username,
+        port: String(port)
+      }
+    );
+    assert.equal(await settled, 'resolved', process.err_output);
+  });
+
+  test('a private key: by privateKeyPath, by the path in privateKey, or the key itself, with its passphrase', async () => {
+    const passphrase = crypto.randomBytes(8).toString('hex');
+    const keys = utils.generateKeyPairSync('ed25519', { passphrase, cipher: 'aes256-ctr', rounds: 16 });
+    server.publicKey = keys.public;
+    const keyFile = local('id_ed25519', keys.private);
+    const withoutPassword = config();
+    delete withoutPassword.password;
+    for (const keyParams of [
+      { privateKeyPath: keyFile, passphrase },
+      { privateKey: keyFile, passphrase },
+      { privateKey: keys.private, passphrase }
+    ]) {
+      remote('k.txt', 'x');
+      const { settled, process } = run(
+        { command: 'exists', sourcePath: '/k.txt' },
+        {},
+        {
+          ...withoutPassword,
+          ...keyParams
+        }
+      );
+      assert.equal(await settled, 'resolved', `${Object.keys(keyParams)}: ${process.err_output}`);
+      assert.equal(process.data_output, '-');
+    }
+  });
+
+  test('a privateKeyPath that does not exist fails the process without connecting', async () => {
+    const before = server.connections;
+    const { settled, process } = run(
+      { command: 'list', sourcePath: '/' },
+      {},
+      {
+        ...config(),
+        privateKeyPath: local('no_key')
+      }
+    );
+    assert.equal(await settled, 'rejected');
+    assert.match(process.err_output, /^Error reading privateKey\/privateKeyPath: ENOENT/);
+    assert.equal(server.connections, before);
+  });
+
+  test('a wrong password fails the process', async () => {
+    const { settled, state, process } = run(
+      { command: 'list', sourcePath: '/' },
+      {},
+      { ...config(), password: 'nope' }
+    );
+    assert.equal(await settled, 'rejected');
+    assert.deepEqual(state, { ended: 0, errored: 1, retried: 0 });
+    assert.match(process.err_output, /^Error ftp connection: .*authentication/i);
+  });
+
+  test('a server that is not there fails the process', async () => {
+    const closed = net.createServer();
+    await new Promise<void>(resolve => closed.listen(0, '127.0.0.1', resolve));
+    const port = (closed.address() as net.AddressInfo).port;
+    await new Promise(resolve => closed.close(resolve));
+    const { settled, process } = run({ command: 'list', sourcePath: '/' }, {}, { ...config(), port });
+    assert.equal(await settled, 'rejected');
+    assert.match(process.err_output, /^Error ftp connection: .*ECONNREFUSED/);
+  });
+
+  test('a command that the client does not have fails the process without connecting', async () => {
+    const before = server.connections;
+    for (const command of ['copy', 'end', 'connect', undefined]) {
+      const { settled, process } = run({ command, sourcePath: '/' });
+      assert.equal(await settled, 'rejected');
+      assert.equal(process.err_output, `Invalid or missing command: ${command?.toLowerCase()}`);
+    }
+    assert.equal(server.connections, before);
+  });
+
+  test('a file that is not there fails the process, and the connection is closed', async () => {
+    const { settled, state, process } = run({ command: 'get', sourcePath: '/nope.txt', destinationPath: local('x') });
+    assert.equal(await settled, 'rejected');
+    assert.deepEqual(state, { ended: 0, errored: 1, retried: 0 });
+    assert.match(process.err_output, /^Error ftp connection: .*No such file/);
+    await sleep(50);
+    assert.equal(server.open, 0);
+  });
+
+  test('a GET that fails leaves no local file, and does not remove one that was there', async () => {
+    // (3.x left an empty local file: the client creates it before the remote file is read)
+    const { settled } = run({ command: 'get', sourcePath: '/nope.txt', destinationPath: local('new.txt') });
+    assert.equal(await settled, 'rejected');
+    assert.equal(fs.existsSync(local('new.txt')), false);
+    const existing = local('old.txt', 'kept');
+    const second = run({ command: 'get', sourcePath: '/nope.txt', destinationPath: existing });
+    assert.equal(await second.settled, 'rejected');
+    assert.equal(fs.existsSync(existing), true);
+  });
+
+  test('every command closes its connection', async () => {
+    remote('a.txt', 'x');
+    const { settled } = run({ command: 'list', sourcePath: '/' });
+    assert.equal(await settled, 'resolved');
+    await sleep(50);
+    assert.equal(server.open, 0);
+  });
+
+  test('a connection that is cut in the middle of a command fails the process, once', async () => {
+    // (3.x also listened to the errors of the connection itself: the same error ended the process twice)
+    remote('big.bin', crypto.randomBytes(256 * 1024).toString('hex'));
+    server.cutOn = 'READ';
+    const { settled, state, process } = run({ command: 'get', sourcePath: '/big.bin', destinationPath: local('b') });
+    assert.equal(await settled, 'rejected');
+    await sleep(200);
+    assert.deepEqual(state, { ended: 0, errored: 1, retried: 0 });
+    assert.match(process.err_output, /^Error ftp/);
+  });
+});
+
+describe('retries', () => {
+  test('a retry runs the command again, and can end well', async () => {
+    remote('late.txt', 'late');
+    server.cutOn = 'OPENDIR';
+    const { settled, state, process } = run({ command: 'list', sourcePath: '/' }, {
+      retries: 2,
+      retry_delay: '20ms'
+    } as Partial<ExecutorProcess>);
+    assert.equal(await settled, 'resolved', process.err_output);
+    await sleep(100);
+    assert.deepEqual(state, { ended: 1, errored: 1, retried: 1 });
+    assert.equal(JSON.parse(process.data_output)[0].name, 'late.txt');
+  });
+
+  test('when every attempt fails, the process fails after the last one', async () => {
+    const { settled, state, process } = run({ command: 'get', sourcePath: '/nope.txt', destinationPath: local('x') }, {
+      retries: 2,
+      retry_delay: '20ms'
+    } as Partial<ExecutorProcess>);
+    assert.equal(await settled, 'rejected');
+    await sleep(100);
+    assert.deepEqual(state, { ended: 0, errored: 3, retried: 2 });
+    assert.match(process.err_output, /No such file/);
+  });
+});

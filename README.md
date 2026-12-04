@@ -13,6 +13,8 @@
 
 # FTP executor for [Runnerty]:
 
+It transfers files with **SFTP** (over SSH, usually on port 22), with [ssh2-sftp-client](https://github.com/theophilusx/ssh2-sftp-client). Plain FTP and FTPS are not supported.
+
 ### Installation:
 ```bash
 npm i @runnerty/executor-ftp
@@ -24,7 +26,7 @@ npm i @runnerty/executor-ftp
   "id": "ftp_default",
   "type": "@runnerty-executor-ftp",
   "host": "host.com",
-  "port": "21",
+  "port": "22",
   "username": "user",
   "password": "1234"
 }
@@ -35,7 +37,7 @@ npm i @runnerty/executor-ftp
   "id": "ftp_default",
   "type": "@runnerty-executor-ftp",
   "host": "host.com",
-  "port": "21",
+  "port": "22",
   "username": "user",
   "privateKeyPath": "/privateKeys/myPrivateKey.pem"
 }

@@ -1,13 +1,14 @@
 node_modules
+dist
+build
 .all-contributorsrc
 .eslintignore
 .gitignore
 .prettierignore
+.npmignore
 .DS_Store
 LICENSE
 *.png
 *.txt
 TODO
-docs/functions.md
 *.md
-test.log

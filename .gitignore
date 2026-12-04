@@ -33,3 +33,7 @@ node_modules
 
 #OS X
 **.DS_Store
+
+# TypeScript output
+dist
+build
