@@ -29,7 +29,7 @@
   },
   "homepage": "https://github.com/runnerty/executor-ftp#readme",
   "dependencies": {
-    "@runnerty/module-core": "file:../module-core",
+    "@runnerty/module-core": "~4.0.0-alpha.0",
     "ssh2-sftp-client": "~13.0.1"
   },
   "devDependencies": {
