@@ -24,9 +24,10 @@ interface FtpParams {
   readyTimeout?: number;
   /**
    * The SHA256 fingerprint of the key of the server, as OpenSSH shows it (`SHA256:...`). With it, the connection
-   * is only made to a server that has that key. Without it, the key of the server is not checked.
+   * is only made to a server that has that key. Without it (undefined or null), the key of the server is not
+   * checked. Anything else that is not a SHA256 fingerprint fails the process.
    */
-  hostFingerprint?: string;
+  hostFingerprint?: string | null;
 
   /** get, put, list, mkdir, rmdir, delete, rename, chmod (in any case), or another method of the client. */
   command?: string;
@@ -53,6 +54,15 @@ const CLIENT_METHODS = new Map(
 /** The fingerprint of a key as OpenSSH writes it, without `SHA256:` nor the padding. */
 const fingerprintOf = (key: Buffer): string =>
   crypto.createHash('sha256').update(key).digest('base64').replace(/=+$/, '');
+
+/**
+ * The fingerprint that the config asks for, as `fingerprintOf` gives it: the SHA256 fingerprint as OpenSSH writes
+ * it (43 characters of base64), with or without `SHA256:` and the padding. Anything else is an error: an MD5
+ * fingerprint or an empty text (an expression whose value is missing) must not leave the key unchecked.
+ */
+function sha256Fingerprint(hostFingerprint: unknown): string | undefined {
+  return /^(?:SHA256:)?([A-Za-z0-9+/]{43})=?$/.exec(String(hostFingerprint).trim())?.[1];
+}
 
 /**
  * One execution of the process: a retry is another one. A killed execution is marked as ended and its
@@ -133,12 +143,16 @@ class FTPExecutor extends Executor<FtpParams> {
       return;
     }
 
-    // The key that the server must have, if the config says which one:
-    const expected = options.hostFingerprint
-      ? String(options.hostFingerprint)
-          .replace(/^SHA256:/i, '')
-          .replace(/=+$/, '')
-      : undefined;
+    // The key that the server must have, if the config says which one. A hostFingerprint that is not a
+    // fingerprint is not taken as none: the connection would be made to any server, which gets the password.
+    const checkHostKey = options.hostFingerprint !== undefined && options.hostFingerprint !== null;
+    const expected = checkHostKey ? sha256Fingerprint(options.hostFingerprint) : undefined;
+    if (checkHostKey && !expected) {
+      fail(
+        'hostFingerprint: it must be the SHA256 fingerprint of the key of the server, as OpenSSH shows it (SHA256:...)'
+      );
+      return;
+    }
     let hostKeyRefused = '';
     const hostVerifier = (key: Buffer): boolean => {
       const actual = fingerprintOf(key);

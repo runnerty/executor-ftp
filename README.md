@@ -86,6 +86,8 @@ The config of the executor gives the connection: `host`, `port`, `username` (or 
 ssh-keyscan -t ed25519 sftp.example.com | ssh-keygen -lf -
 ```
 
+It is the SHA256 fingerprint, with or without `SHA256:` (an MD5 fingerprint is not taken). A `hostFingerprint` that is given and is not one, such as an empty text because the value of its expression is missing, is not taken as "do not check": the process fails before connecting.
+
 **Timeouts.** Only the connection has a time limit (`readyTimeout`). A command on a server that stops answering goes on until the `timeout` of the process, which closes the connection.
 
 ### Commands

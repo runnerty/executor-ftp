@@ -48,7 +48,8 @@
           "type": "number"
         },
         "hostFingerprint": {
-          "type": "string"
+          "type": "string",
+          "description": "SHA256 fingerprint of the key of the server, as OpenSSH shows it (SHA256:...). Without it the key is not checked; a value that is not a SHA256 fingerprint fails the process."
         }
       }
     },

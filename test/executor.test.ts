@@ -436,6 +436,39 @@ describe('the key of the server', () => {
     assert.match(wrong.process.err_output, /host key|fingerprint/i);
     assert.deepEqual(wrong.state, { ended: 0, errored: 1, retried: 0 });
   });
+
+  test('the fingerprint is taken with or without `SHA256:`, with its padding and with spaces around', async () => {
+    const base64 = server.fingerprint.replace('SHA256:', '');
+    for (const hostFingerprint of [base64, `${base64}=`, `SHA256:${base64}=`, ` ${server.fingerprint}\n`]) {
+      const { settled, process } = run({ command: 'list', sourcePath: '/' }, {}, { ...config(), hostFingerprint });
+      assert.equal(await settled, 'resolved', `${JSON.stringify(hostFingerprint)}: ${process.err_output}`);
+    }
+  });
+
+  // An empty hostFingerprint (an expression whose value is missing) turned the check off without a word: the
+  // connection was made to any key, and the password sent.
+  test('a hostFingerprint that is not a SHA256 fingerprint fails the process without connecting', async () => {
+    const before = server.connections;
+    const md5 = 'MD5:' + (crypto.createHash('md5').update('a key').digest('hex').match(/../g) as string[]).join(':');
+    for (const hostFingerprint of ['', ' ', 'SHA256:', md5, server.fingerprint.slice(0, -1), false, 0]) {
+      const { settled, state, process } = run(
+        { command: 'list', sourcePath: '/' },
+        {},
+        { ...config(), hostFingerprint }
+      );
+      assert.equal(await settled, 'rejected', JSON.stringify(hostFingerprint));
+      assert.match(process.err_output, /^hostFingerprint: it must be the SHA256 fingerprint/);
+      assert.deepEqual(state, { ended: 0, errored: 1, retried: 0 });
+    }
+    assert.equal(server.connections, before);
+  });
+
+  test('without hostFingerprint (or null), the key of the server is not checked', async () => {
+    for (const hostFingerprint of [undefined, null]) {
+      const { settled } = run({ command: 'list', sourcePath: '/' }, {}, { ...config(), hostFingerprint });
+      assert.equal(await settled, 'resolved');
+    }
+  });
 });
 
 describe('other methods of the client', () => {
