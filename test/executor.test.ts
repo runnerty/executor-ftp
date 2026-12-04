@@ -34,6 +34,7 @@ beforeEach(() => {
   server.publicKey = undefined;
   server.cutOn = undefined;
   server.stallReads = false;
+  server.delayAuth = 0;
 });
 
 const config = (): Record<string, unknown> => ({
@@ -384,6 +385,42 @@ describe('kill', () => {
     await sleep(200);
     assert.deepEqual(state, { ended: 1, errored: 1, retried: 1 });
     assert.equal(fs.readFileSync(target, 'utf8'), content);
+  });
+
+  // The connection takes a while (a slow network) and the process is killed meanwhile: the client only closes a
+  // connection that is made, so the handshake went on and the command ran after the kill.
+  test('a process killed while it connects stops connecting, and its command is not run', async () => {
+    remote('important.txt', 'data');
+    server.delayAuth = 300;
+    const { executor, state, settled } = run({ command: 'delete', destinationPath: '/important.txt' });
+    await sleep(100);
+    assert.equal(server.open, 1);
+    await executor.killMain('Process P stopped');
+    assert.equal(await settled, 'resolved');
+    await sleep(60);
+    assert.equal(server.open, 0);
+    // (long after the server has answered the login)
+    await sleep(500);
+    assert.equal(fs.existsSync(remote('important.txt')), true);
+    assert.deepEqual(state, { ended: 1, errored: 0, retried: 0 });
+  });
+
+  test('killed by its timeout while it connects, only the retry runs the command', async () => {
+    remote('important.txt', 'data');
+    server.delayAuth = 300;
+    const { executor, state, settled, process } = run(
+      { command: 'delete', destinationPath: '/important.txt' },
+      { retries: 1, retry_delay: '20ms' }
+    );
+    await sleep(100);
+    await executor.killMain('timeout', { end: 'error' });
+    assert.equal(await settled, 'resolved', process.err_output);
+    assert.equal(fs.existsSync(remote('important.txt')), false);
+    // A file with that name that comes later is not of this process: the killed attempt must not delete it.
+    remote('important.txt', 'another one');
+    await sleep(500);
+    assert.equal(fs.existsSync(remote('important.txt')), true);
+    assert.deepEqual(state, { ended: 1, errored: 1, retried: 1 });
   });
 });
 

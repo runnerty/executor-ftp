@@ -82,7 +82,11 @@ class FTPExecutor extends Executor<FtpParams> {
     const attempt = this.attempt;
     if (attempt) {
       attempt.ended = true;
-      attempt.sftp?.end().catch(() => undefined);
+      const sftp = attempt.sftp;
+      // `end()` only closes a connection that is made. One that is being made is cut here, so the handshake
+      // stops and `connect` fails (after an `end()` it would wait for ever: the client then ignores the close).
+      if (sftp?.sftp) sftp.end().catch(() => undefined);
+      else sftp?.client.destroy();
     }
     return super.kill(params, reason, options);
   }
@@ -162,6 +166,12 @@ class FTPExecutor extends Executor<FtpParams> {
         passphrase: options.passphrase,
         readyTimeout: options.readyTimeout
       });
+
+      // Killed while it connected: the command is not run.
+      if (attempt.ended) {
+        await sftp.end().catch(() => undefined);
+        return;
+      }
 
       let data: unknown;
       switch (command) {

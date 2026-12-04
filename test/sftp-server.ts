@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { Server, utils } from 'ssh2';
-import type { Attributes, Connection, SFTPWrapper } from 'ssh2';
+import type { Attributes, AuthContext, Connection, SFTPWrapper } from 'ssh2';
 
 const { OPEN_MODE, STATUS_CODE } = utils.sftp;
 
@@ -24,6 +24,8 @@ export class SftpServer {
   cutOn: CutOn;
   /** The next connection that reads a file gets no answer to its reads, as a server that hangs (once). */
   stallReads = false;
+  /** The next connection gets the answer to its login this many milliseconds later, as a slow network (once). */
+  delayAuth = 0;
   /** The sha256 fingerprint of the key of the server, as OpenSSH shows it. */
   get fingerprint(): string {
     const key = utils.parseKey(this.hostKey);
@@ -59,7 +61,10 @@ export class SftpServer {
     this.open++;
     client.on('close', () => this.open--);
     client.on('error', () => {});
-    client.on('authentication', ctx => {
+    const delay = this.delayAuth;
+    this.delayAuth = 0;
+    let delayed = false;
+    const authenticate = (ctx: AuthContext): void => {
       if (ctx.username !== this.username) return ctx.reject();
       if (ctx.method === 'password' && this.password && ctx.password === this.password) return ctx.accept();
       if (ctx.method === 'publickey' && this.publicKey) {
@@ -70,6 +75,11 @@ export class SftpServer {
         if (allowed.verify(ctx.blob as Buffer, ctx.signature, ctx.hashAlgo) === true) return ctx.accept();
       }
       ctx.reject(['password', 'publickey']);
+    };
+    client.on('authentication', ctx => {
+      if (!delay || delayed) return authenticate(ctx);
+      delayed = true;
+      setTimeout(() => authenticate(ctx), delay);
     });
     client.on('ready', () => {
       client.on('session', accept => {
