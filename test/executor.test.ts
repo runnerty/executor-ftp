@@ -203,7 +203,8 @@ describe('commands', () => {
     assert.equal(here.process.data_output, '-');
     const gone = run({ command: 'exists', sourcePath: '/gone.txt' });
     assert.equal(await gone.settled, 'resolved', gone.process.err_output);
-    assert.equal(gone.process.data_output, '');
+    // (what the client answers, false: module-core 4 gives it as it is; it was an empty text)
+    assert.equal(gone.process.data_output, false);
   });
 });
 

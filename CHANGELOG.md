@@ -20,6 +20,7 @@ Version for Runnerty 4.
 
 - **A killed process closes its connection.** Killed by its timeout or by a stop of its chain, the command went on. With `retries`, when the connection of the killed attempt was closed at last, it failed the process that the retry had ended well and removed the file that the retry had downloaded. The kill closes the connection now, and what a killed attempt does later touches neither the process nor the file of the retry.
 - **A command that worked is not failed by an error while closing the connection** (a GET removed the file it had just downloaded).
+- **`EXISTS` of a file that is not there gives `false`** as the data of the process (with `@runnerty/module-core` 4, which no longer turns it into an empty text).
 - **Another method of the client is found whatever the case of its name** (`fastGet`, `fastPut`, `uploadDir`, `downloadDir`): only the names in lower case (`exists`, `stat`) were.
 
 - **An error of the connection in the middle of a command ends the process once.** 3.x also listened to the errors of the connection itself: the same error ended the process twice, and with `retries` it started two retries at the same time.
