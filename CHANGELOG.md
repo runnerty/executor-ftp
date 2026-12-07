@@ -29,3 +29,4 @@ Version for Runnerty 4.
 
 - **An error of the connection in the middle of a command ends the process once.** 3.x also listened to the errors of the connection itself: the same error ended the process twice, and with `retries` it started two retries at the same time.
 - **A `GET` that fails no longer leaves an empty local file** (a file that was there before is not removed).
+- **`get` writes to a temporary file renamed when it is complete, and the process ends once the local file is closed**: a `get` that fails, is cut or is killed leaves the last good file as it was.
