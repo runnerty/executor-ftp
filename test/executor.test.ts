@@ -338,6 +338,75 @@ describe('connection', () => {
   });
 });
 
+// A GET is written to a temporary file next to its local file, which takes its place when it is complete.
+describe('GET: the local file that was there', () => {
+  const lastGood = (name: string): { file: string; dir: string } => {
+    const dir = fs.mkdtempSync(path.join(localDir, 'last-good-'));
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, 'the last good download');
+    return { file, dir };
+  };
+
+  test('a GET whose connection is cut leaves it as it was, and no temporary file', async () => {
+    remote('big.bin', crypto.randomBytes(256 * 1024).toString('hex'));
+    server.cutOn = 'READ';
+    const { file, dir } = lastGood('b');
+    const { settled } = run({ command: 'get', sourcePath: '/big.bin', destinationPath: file });
+    assert.equal(await settled, 'rejected');
+    await sleep(50);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'the last good download');
+    assert.deepEqual(fs.readdirSync(dir), ['b']);
+  });
+
+  test('a killed GET leaves it as it was until its retry replaces it', async () => {
+    const content = crypto.randomBytes(64 * 1024).toString('hex');
+    remote('big.bin', content);
+    server.stallReads = true;
+    const { file, dir } = lastGood('big.bin');
+    const { executor, state, settled } = run(
+      { command: 'get', sourcePath: '/big.bin', destinationPath: file },
+      { retries: 1, retry_delay: '150ms' }
+    );
+    await sleep(150);
+    await executor.killMain('timeout', { end: 'error' });
+    await sleep(60);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'the last good download');
+    assert.deepEqual(fs.readdirSync(dir), ['big.bin']);
+    assert.equal(await settled, 'resolved');
+    await sleep(200);
+    assert.deepEqual(state, { ended: 1, errored: 1, retried: 1 });
+    assert.equal(fs.readFileSync(file, 'utf8'), content);
+    assert.deepEqual(fs.readdirSync(dir), ['big.bin']);
+  });
+
+  test('a new GET replaces it, with its permissions, and the data is the path of the file', async () => {
+    remote('new.txt', 'new content');
+    const { file, dir } = lastGood('new.txt');
+    fs.chmodSync(file, 0o640);
+    const { settled, process } = run({ command: 'get', sourcePath: '/new.txt', destinationPath: file });
+    assert.equal(await settled, 'resolved', process.err_output);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'new content');
+    assert.equal(fs.statSync(file).mode & 0o777, 0o640);
+    assert.deepEqual(fs.readdirSync(dir), ['new.txt']);
+    assert.equal(process.data_output, file);
+  });
+
+  test('with writeStreamOptions that append, it is written in place', async () => {
+    remote('more.txt', ' and more');
+    const { file, dir } = lastGood('more.txt');
+    const { settled, process } = run({
+      command: 'get',
+      sourcePath: '/more.txt',
+      destinationPath: file,
+      addtionalOptions: { writeStreamOptions: { flags: 'a' } }
+    });
+    assert.equal(await settled, 'resolved', process.err_output);
+    await sleep(50);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'the last good download and more');
+    assert.deepEqual(fs.readdirSync(dir), ['more.txt']);
+  });
+});
+
 describe('retries', () => {
   test('a retry runs the command again, and can end well', async () => {
     remote('late.txt', 'late');

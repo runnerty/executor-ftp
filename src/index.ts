@@ -3,9 +3,12 @@
    other commands of the client are called by their name. */
 import crypto = require('crypto');
 import fs = require('fs');
+import { finished } from 'stream/promises';
 import SftpClient = require('ssh2-sftp-client');
 import { Executor } from '@runnerty/module-core';
 import type { EndOptions } from '@runnerty/module-core';
+import { commitFile, discardFile, replacedFile, writtenPath } from './replace-file';
+import type { ReplacedFile } from './replace-file';
 
 /** The params of a process and the config of the executor (see schema.json), interpreted. */
 interface FtpParams {
@@ -177,9 +180,15 @@ class FTPExecutor extends Executor<FtpParams> {
       return false;
     };
 
-    // A local file that a failed GET creates is removed (one that was there before is left).
+    // The local file of a GET is written to a temporary file next to it, which takes its place when it is
+    // complete: a GET that fails or is killed leaves the file that was there as it was. (Written in place, when
+    // the options ask to append to it, or the temporary file cannot be made: a local file that a failed GET creates
+    // is removed, one that was there before is left.)
     const getTarget = command === 'get' && typeof options.destinationPath === 'string' ? options.destinationPath : '';
     const getCreates = !!getTarget && !fs.existsSync(getTarget);
+    const getAppends = /a/.test(String(options.addtionalOptions?.writeStreamOptions?.flags ?? ''));
+    let getOutput: ReplacedFile | undefined;
+    let getStream: fs.WriteStream | undefined;
 
     // An error of the connection while no command is waiting for it (one that is waiting gets it as its error).
     const sftp = new SftpClient('runnerty', { error: err => fail(`Error ftp: ${err}`) });
@@ -216,11 +225,27 @@ class FTPExecutor extends Executor<FtpParams> {
           );
           break;
         case 'get':
-          data = await sftp.get(
-            options.sourcePath as string,
-            options.destinationPath as string,
-            options.addtionalOptions
-          );
+          if (getTarget && !getAppends) {
+            getOutput = await replacedFile(getTarget);
+            // (its own stream: the client resolves when the remote file has been read, not when it is written)
+            const written = fs.createWriteStream(writtenPath(getOutput), options.addtionalOptions?.writeStreamOptions);
+            getStream = written;
+            const closed = finished(written);
+            closed.catch(() => undefined);
+            await sftp.get(options.sourcePath as string, written, options.addtionalOptions);
+            await closed;
+            // (killed while it was written: the file is not replaced)
+            if (attempt.ended) throw new Error('killed');
+            await commitFile(getOutput);
+            // (the path of the local file, as the client gives it)
+            data = getTarget;
+          } else {
+            data = await sftp.get(
+              options.sourcePath as string,
+              options.destinationPath as string,
+              options.addtionalOptions
+            );
+          }
           break;
         case 'mkdir':
           data = await sftp.mkdir(options.destinationPath as string, recursiveOf(options));
@@ -262,8 +287,12 @@ class FTPExecutor extends Executor<FtpParams> {
       } catch {
         // (the connection may not be open)
       }
-      // (unless a retry has started by now: the file is the one that it is writing)
-      if (getCreates && this.attempt === attempt) fs.rmSync(getTarget, { force: true });
+      getStream?.destroy();
+      if (getOutput) await discardFile(getOutput);
+      // (written in place, unless a retry has started by now: the file is the one that it is writing)
+      if ((!getOutput || getOutput.inPlace) && getCreates && this.attempt === attempt) {
+        fs.rmSync(getTarget, { force: true });
+      }
       fail(`Error ftp connection: ${hostKeyRefused || err}`);
     }
   }

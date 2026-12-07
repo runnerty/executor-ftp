@@ -105,6 +105,8 @@ It is the SHA256 fingerprint, with or without `SHA256:` (an MD5 fingerprint is n
 | `rename` | Renames the remote `sourcePath` to `destinationPath`.                  |                                                                |
 | `chmod`  | Changes the mode of the remote `destinationPath`.                      | `mode`                                                         |
 
+`get` writes the remote file to a temporary file next to `destinationPath` (`<destinationPath>.<random>.tmp`), which takes its place when the download is complete, with the permissions of the file it replaces. A `get` that fails, is cut or is killed removes the temporary file and leaves the file that was there (the last good download) as it was; the process ends when the local file is complete. It is written in place when `addtionalOptions.writeStreamOptions.flags` appends (`"a"`) or the temporary file cannot be created (a folder that cannot be written, with a file that can): then a `get` that fails removes a local file that it created, and leaves one that was there. (`fastGet` and `downloadDir` write in place.)
+
 Their params:
 
 | Param              | Type              | Description |
