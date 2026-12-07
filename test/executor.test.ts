@@ -1,6 +1,8 @@
 import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
 import crypto from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -413,6 +415,31 @@ describe('GET: the local file that was there', () => {
     assert.equal(fs.readFileSync(file, 'utf8'), 'the last good download and more');
     assert.deepEqual(fs.readdirSync(dir), ['more.txt']);
   });
+
+  // The temporary file was there already: "wx" failed every GET with EEXIST.
+  test('with writeStreamOptions "wx", a file that is there is not replaced, and a new one is written', async () => {
+    remote('new.txt', 'new');
+    const { file, dir } = lastGood('kept.txt');
+    const kept = run({
+      command: 'get',
+      sourcePath: '/new.txt',
+      destinationPath: file,
+      addtionalOptions: { writeStreamOptions: { flags: 'wx' } }
+    });
+    assert.equal(await kept.settled, 'rejected');
+    assert.match(kept.process.err_output, /EEXIST/);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'the last good download');
+    const created = path.join(dir, 'created.txt');
+    const written = run({
+      command: 'get',
+      sourcePath: '/new.txt',
+      destinationPath: created,
+      addtionalOptions: { writeStreamOptions: { flags: 'wx' } }
+    });
+    assert.equal(await written.settled, 'resolved', written.process.err_output);
+    assert.equal(fs.readFileSync(created, 'utf8'), 'new');
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['created.txt', 'kept.txt']);
+  });
 });
 
 describe('retries', () => {
@@ -438,6 +465,37 @@ describe('retries', () => {
     await sleep(100);
     assert.deepEqual(state, { ended: 0, errored: 3, retried: 2 });
     assert.match(process.err_output, /No such file/);
+  });
+});
+
+// An isolated executor (Runnerty's executorIsolation) is in a process that exits as soon as the engine has its
+// result: the temporary file was removed after the kill had ended the process, and it was left next to the file.
+describe('kill of an executor whose process exits when it ends (isolated)', () => {
+  const until = async (done: () => boolean): Promise<void> => {
+    for (let i = 0; i < 300 && !done(); i++) await sleep(10);
+    assert.ok(done(), 'it did not happen in 3 s');
+  };
+
+  test('a killed GET leaves the local file as it was, and no temporary file', async () => {
+    remote('big.bin', crypto.randomBytes(64 * 1024).toString('hex'));
+    for (let round = 0; round < 3; round++) {
+      server.stallReads = true;
+      const dir = fs.mkdtempSync(path.join(localDir, 'isolated-'));
+      const file = path.join(dir, 'big.bin');
+      fs.writeFileSync(file, 'the last good download');
+      const exec = { id: 'ftp_default', command: 'get', sourcePath: '/big.bin', destinationPath: file };
+      const child = fork(path.join(__dirname, 'exit-on-end.js'), [JSON.stringify({ exec, config: config() })], {
+        stdio: ['ignore', 'ignore', 'inherit', 'ipc']
+      });
+      const exited = once(child, 'exit');
+      // (it has its temporary file, and the server does not answer its reads)
+      await until(() => fs.readdirSync(dir).some(name => name.endsWith('.tmp')));
+      await sleep(100);
+      child.send('kill');
+      assert.deepEqual(await exited, [0, null]);
+      assert.deepEqual(fs.readdirSync(dir), ['big.bin']);
+      assert.equal(fs.readFileSync(file, 'utf8'), 'the last good download');
+    }
   });
 });
 
