@@ -16,8 +16,25 @@
 It transfers files with **SFTP** (over SSH, usually on port 22), with [ssh2-sftp-client](https://github.com/theophilusx/ssh2-sftp-client). Plain FTP and FTPS are not supported.
 
 ### Installation:
+
+Through NPM. While Runnerty 4 is a prerelease, the version of the module for it is published with the tag `next`:
+
 ```bash
-npm i @runnerty/executor-ftp
+npm i @runnerty/executor-ftp@next
+```
+
+You can also add modules to your project with the CLI of [runnerty] 4:
+
+```bash
+npx runnerty@next add @runnerty/executor-ftp@next
+```
+
+This command installs the module in your project, adds example configuration in your [config.json] and creates an example plan of use.
+
+If you have installed [runnerty] globally (`npm i -g runnerty@next`) you can include the module with this command:
+
+```bash
+runnerty add @runnerty/executor-ftp@next
 ```
 
 ### Configuration sample:
