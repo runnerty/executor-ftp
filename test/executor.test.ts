@@ -227,8 +227,16 @@ describe('connection', () => {
   });
 
   test('a private key: by privateKeyPath, by the path in privateKey, or the key itself, with its passphrase', async () => {
-    const passphrase = crypto.randomBytes(8).toString('hex');
-    const keys = utils.generateKeyPairSync('ed25519', { passphrase, cipher: 'aes256-ctr', rounds: 16 });
+    // (ssh2 cannot read about one in 400 of the encrypted keys that it makes, "Malformed OpenSSH private key": the
+    // test takes one that it can read, so that it does not fail at random)
+    let passphrase = '';
+    let keys: ReturnType<typeof utils.generateKeyPairSync> | undefined;
+    for (let i = 0; i < 10 && !keys; i++) {
+      passphrase = crypto.randomBytes(8).toString('hex');
+      const pair = utils.generateKeyPairSync('ed25519', { passphrase, cipher: 'aes256-ctr', rounds: 16 });
+      if (!(utils.parseKey(pair.private, passphrase) instanceof Error)) keys = pair;
+    }
+    assert.ok(keys, 'no key that ssh2 can read');
     server.publicKey = keys.public;
     const keyFile = local('id_ed25519', keys.private);
     const withoutPassword = config();
