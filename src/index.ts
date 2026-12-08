@@ -271,11 +271,17 @@ class FTPExecutor extends Executor<FtpParams> {
             // (the path of the local file, as the client gives it)
             data = getTarget;
           } else {
+            // (written in place: a kill removes the file if the GET created it, as the error below does. An
+            // isolated executor ends its process as soon as the kill ends, and the file was left: with "wx", every
+            // next GET failed)
+            if (getTarget) attempt.file = { file: getTarget, inPlace: true, created: getCreates };
             data = await sftp.get(
               options.sourcePath as string,
               options.destinationPath as string,
               options.addtionalOptions
             );
+            // (complete: a kill that comes later does not remove it)
+            attempt.file = undefined;
           }
           break;
         case 'mkdir':

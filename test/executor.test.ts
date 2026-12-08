@@ -497,6 +497,65 @@ describe('kill of an executor whose process exits when it ends (isolated)', () =
       assert.equal(fs.readFileSync(file, 'utf8'), 'the last good download');
     }
   });
+
+  // Written in place (flags with "a" or "x"), nothing was removed: the kill did not know the file, and the error
+  // that removes it is not reached once the process has exited. With "wx", every next GET failed with EEXIST.
+  for (const flags of ['wx', 'a']) {
+    test(`a killed GET written in place ("${flags}") removes the file that it created, and the next one works`, async () => {
+      const content = crypto.randomBytes(64 * 1024).toString('hex');
+      remote('big.bin', content);
+      server.stallReads = true;
+      const dir = fs.mkdtempSync(path.join(localDir, 'isolated-'));
+      const file = path.join(dir, 'new.bin');
+      const exec = {
+        id: 'ftp_default',
+        command: 'get',
+        sourcePath: '/big.bin',
+        destinationPath: file,
+        addtionalOptions: { writeStreamOptions: { flags } }
+      };
+      const child = fork(path.join(__dirname, 'exit-on-end.js'), [JSON.stringify({ exec, config: config() })], {
+        stdio: ['ignore', 'ignore', 'inherit', 'ipc']
+      });
+      const exited = once(child, 'exit');
+      // (the GET has created it, and the server does not answer its reads)
+      await until(() => fs.existsSync(file));
+      await sleep(100);
+      child.send('kill');
+      assert.deepEqual(await exited, [0, null]);
+      assert.deepEqual(fs.readdirSync(dir), []);
+      server.stallReads = false;
+      const next = run(exec);
+      assert.equal(await next.settled, 'resolved', next.process.err_output);
+      await sleep(50);
+      assert.equal(fs.readFileSync(file, 'utf8'), content);
+    });
+  }
+
+  test('a killed GET that appends to a file that was there leaves it', async () => {
+    remote('big.bin', crypto.randomBytes(64 * 1024).toString('hex'));
+    server.stallReads = true;
+    const dir = fs.mkdtempSync(path.join(localDir, 'isolated-'));
+    const file = path.join(dir, 'log.bin');
+    fs.writeFileSync(file, 'what was there');
+    const exec = {
+      id: 'ftp_default',
+      command: 'get',
+      sourcePath: '/big.bin',
+      destinationPath: file,
+      addtionalOptions: { writeStreamOptions: { flags: 'a' } }
+    };
+    const child = fork(path.join(__dirname, 'exit-on-end.js'), [JSON.stringify({ exec, config: config() })], {
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc']
+    });
+    const exited = once(child, 'exit');
+    await until(() => server.open > 0);
+    await sleep(200);
+    child.send('kill');
+    assert.deepEqual(await exited, [0, null]);
+    assert.deepEqual(fs.readdirSync(dir), ['log.bin']);
+    assert.ok(fs.readFileSync(file, 'utf8').startsWith('what was there'));
+  });
 });
 
 describe('kill', () => {
