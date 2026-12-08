@@ -7,7 +7,15 @@ import { finished } from 'stream/promises';
 import SftpClient = require('ssh2-sftp-client');
 import { Executor } from '@runnerty/module-core';
 import type { EndOptions } from '@runnerty/module-core';
-import { commitFile, discardFile, replacedFile, writtenFlags, writtenPath } from './replace-file';
+import {
+  commitFile,
+  discardFile,
+  discardWhenCommitted,
+  openInPlace,
+  replacedFile,
+  writtenFlags,
+  writtenPath
+} from './replace-file';
 import type { ReplacedFile } from './replace-file';
 
 /** The params of a process and the config of the executor (see schema.json), interpreted. */
@@ -123,19 +131,26 @@ class FTPExecutor extends Executor<FtpParams> {
       else sftp?.client.destroy();
     }
     if (!attempt) return super.kill(params, reason, options);
-    // What a GET wrote of its local file is removed before the process ends. (An isolated executor ends its
-    // process as soon as it ends: what is left to do after that is not done.)
-    const discard = (): void => {
+    // What a GET wrote of its local file is removed before the process ends. A copy over the file that has started
+    // is not stopped: the kill waits for it, and one that fails says in the error where the complete file is (see
+    // discardWhenCommitted). (An isolated executor ends its process as soon as it ends: what is left to do after
+    // that is not done.)
+    const discard = async (): Promise<EndOptions | undefined> => {
       attempt.stream?.destroy();
-      if (attempt.file) discardFile(attempt.file);
+      const file = attempt.file;
       attempt.file = undefined;
+      if (!file) return options;
+      const warn = (message: string): void => {
+        this.logger.log('warn', `${this.processId} killed: ${message}`);
+      };
+      await discardWhenCommitted(file, warn);
+      if (!file.cut) return options;
+      warn(file.cut.message);
+      return { ...options, err_output: `${this.processId} - killed: ${reason}. ${file.cut.message}` };
     };
     // (its file is being made: once it is)
-    if (attempt.opening) {
-      return attempt.opening.then(discard, discard).then(() => super.kill(params, reason, options));
-    }
-    discard();
-    return super.kill(params, reason, options);
+    const discarded = attempt.opening ? attempt.opening.then(discard, discard) : discard();
+    return discarded.then(ending => super.kill(params, reason, ending));
   }
 
   override async exec(params: FtpParams): Promise<void> {
@@ -203,9 +218,9 @@ class FTPExecutor extends Executor<FtpParams> {
     // the options ask to append to it or not to replace it, or the temporary file cannot be made: a local file that a
     // failed GET creates is removed, one that was there before is left.)
     const getTarget = command === 'get' && typeof options.destinationPath === 'string' ? options.destinationPath : '';
-    const getCreates = !!getTarget && !fs.existsSync(getTarget);
     // (flags with "a" append to the file; with "x" a file that is there is not replaced: the GET fails, as in 3.x)
-    const getInPlace = /[ax]/.test(String(options.addtionalOptions?.writeStreamOptions?.flags ?? ''));
+    const writeStreamOptions = options.addtionalOptions?.writeStreamOptions;
+    const getInPlace = /[ax]/.test(String(writeStreamOptions?.flags ?? ''));
     let getOutput: ReplacedFile | undefined;
 
     // An error of the connection while no command is waiting for it (one that is waiting gets it as its error).
@@ -255,7 +270,7 @@ class FTPExecutor extends Executor<FtpParams> {
             // (its own stream: the client resolves when the remote file has been read, not when it is written; a
             // kill that removes the temporary file before it is opened: it is not created again)
             const written = fs.createWriteStream(writtenPath(getOutput), {
-              ...options.addtionalOptions?.writeStreamOptions,
+              ...writeStreamOptions,
               flags: writtenFlags(getOutput)
             });
             attempt.stream = written;
@@ -270,18 +285,39 @@ class FTPExecutor extends Executor<FtpParams> {
             attempt.file = undefined;
             // (the path of the local file, as the client gives it)
             data = getTarget;
+          } else if (getTarget) {
+            // Written in place, with the flags of the plan: whether the GET created the file is known by its open
+            // (see openInPlace), and an error or a kill removes only that one. (By whether the file was there when
+            // the GET started, a GET with "wx" that lost to another one, EEXIST, removed the file of the other.)
+            let handle: fs.promises.FileHandle | undefined;
+            attempt.opening = openInPlace(getTarget, String(writeStreamOptions.flags), writeStreamOptions.mode).then(
+              one => {
+                handle = one.handle;
+                return (attempt.file = one.output);
+              }
+            );
+            try {
+              getOutput = await attempt.opening;
+            } finally {
+              attempt.opening = undefined;
+            }
+            const written = fs.createWriteStream(getTarget, { ...writeStreamOptions, fd: handle });
+            attempt.stream = written;
+            // (killed while it was opened: the kill has removed it)
+            if (attempt.ended) throw new Error('killed');
+            const closed = finished(written);
+            closed.catch(() => undefined);
+            await sftp.get(options.sourcePath as string, written, options.addtionalOptions);
+            await closed;
+            // (complete: a kill that comes later does not remove it)
+            attempt.file = undefined;
+            data = getTarget;
           } else {
-            // (written in place: a kill removes the file if the GET created it, as the error below does. An
-            // isolated executor ends its process as soon as the kill ends, and the file was left: with "wx", every
-            // next GET failed)
-            if (getTarget) attempt.file = { file: getTarget, inPlace: true, created: getCreates };
             data = await sftp.get(
               options.sourcePath as string,
               options.destinationPath as string,
               options.addtionalOptions
             );
-            // (complete: a kill that comes later does not remove it)
-            attempt.file = undefined;
           }
           break;
         case 'mkdir':
@@ -330,13 +366,6 @@ class FTPExecutor extends Executor<FtpParams> {
       // GET created, unless a retry has started by now: the file is the one that it is writing. A file that was
       // there, a pipe or a device are left, and the error of the GET is the one of the process.)
       if (getOutput) discardFile(getOutput, this.attempt === attempt);
-      else if (getCreates && this.attempt === attempt) {
-        try {
-          if (fs.lstatSync(getTarget).isFile()) fs.rmSync(getTarget, { force: true });
-        } catch {
-          // (it was not created)
-        }
-      }
       fail(`Error ftp connection: ${hostKeyRefused || err}`);
     }
   }

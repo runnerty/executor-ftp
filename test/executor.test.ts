@@ -440,6 +440,29 @@ describe('GET: the local file that was there', () => {
     assert.equal(fs.readFileSync(created, 'utf8'), 'new');
     assert.deepEqual(fs.readdirSync(dir).sort(), ['created.txt', 'kept.txt']);
   });
+
+  // Whether the GET created the file was known by its absence when the GET started: a file that another GET (or
+  // anything else) created meanwhile, which is what "wx" protects, was removed when this one failed (EEXIST).
+  for (const flags of ['wx', 'a']) {
+    test(`written in place ("${flags}"), a GET that fails leaves a file that another one created after it started`, async () => {
+      remote('new.txt', 'new');
+      const dir = fs.mkdtempSync(path.join(localDir, 'race-'));
+      const file = path.join(dir, 'new.txt');
+      server.delayAuth = 300;
+      const failed = run({
+        command: 'get',
+        // (with "a" the file is appended to: this GET fails because the remote file is not there)
+        sourcePath: flags === 'wx' ? '/new.txt' : '/not-there.txt',
+        destinationPath: file,
+        addtionalOptions: { writeStreamOptions: { flags } }
+      });
+      // (it is connecting)
+      await sleep(100);
+      fs.writeFileSync(file, 'theirs');
+      assert.equal(await failed.settled, 'rejected');
+      assert.equal(fs.readFileSync(file, 'utf8'), 'theirs');
+    });
+  }
 });
 
 describe('retries', () => {
@@ -555,6 +578,29 @@ describe('kill of an executor whose process exits when it ends (isolated)', () =
     assert.deepEqual(await exited, [0, null]);
     assert.deepEqual(fs.readdirSync(dir), ['log.bin']);
     assert.ok(fs.readFileSync(file, 'utf8').startsWith('what was there'));
+  });
+
+  // The temporary file could not take the place of the local file (another file system, a file mounted alone in a
+  // container, a file of another user): it is copied over it. A kill in the middle of that copy ended the process
+  // at once: the file was left cut, and the temporary file, with the complete one, with nothing naming it.
+  test('a kill while the local file is written over waits for the copy: it is complete, and no temporary file', async () => {
+    const content = 'n'.repeat(2 * 1024 * 1024);
+    remote('copied.bin', content);
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(localDir, 'isolated-')));
+    const file = path.join(dir, 'copied.bin');
+    fs.writeFileSync(file, 'the last good download');
+    const exec = { id: 'ftp_default', command: 'get', sourcePath: '/copied.bin', destinationPath: file };
+    const child = fork(path.join(__dirname, 'exit-on-end.js'), [JSON.stringify({ exec, config: config() })], {
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      execArgv: ['--require', path.join(__dirname, 'copy-slowly.js')],
+      env: { ...process.env, COPY_SLOWLY: file }
+    });
+    const exited = once(child, 'exit');
+    // (the copy has started)
+    child.once('message', () => child.send('kill'));
+    assert.deepEqual(await exited, [0, null]);
+    assert.deepEqual(fs.readdirSync(dir), ['copied.bin']);
+    assert.equal(fs.readFileSync(file, 'utf8'), content);
   });
 });
 
