@@ -92,12 +92,24 @@ function sha256Fingerprint(hostFingerprint: unknown): string | undefined {
 }
 
 /**
+ * What a kill uses of the client of ssh2-sftp-client: the connection it has open (`sftp`, once it is connected),
+ * and how it is closed. (Its own type: the declarations that are published must not name ssh2-sftp-client, a
+ * package that is only an ES module, which a project in TypeScript's `node16` mode cannot import as they did,
+ * TS1471 and TS2709.)
+ */
+interface Connection {
+  sftp?: unknown;
+  client: { destroy(): unknown };
+  end(): Promise<unknown>;
+}
+
+/**
  * One execution of the process: a retry is another one. A killed execution is marked as ended and its
  * connection is closed, so what it was doing neither goes on nor ends the process (or the retry) later.
  */
 interface Attempt {
   ended: boolean;
-  sftp?: SftpClient;
+  sftp?: Connection;
   /** The local file of a GET, while it is not complete (see replacedFile), and the stream that writes it. */
   file?: ReplacedFile;
   stream?: fs.WriteStream;

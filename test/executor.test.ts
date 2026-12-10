@@ -1,9 +1,10 @@
 import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { fork } from 'node:child_process';
+import { execFileSync, fork } from 'node:child_process';
 import crypto from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import { isBuiltin } from 'node:module';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -818,5 +819,37 @@ describe('other methods of the client', () => {
     const { settled } = run({ command: 'fastGet', sourcePath: '/f.txt', destinationPath: target });
     assert.equal(await settled, 'resolved');
     assert.equal(fs.readFileSync(target, 'utf8'), 'fast');
+  });
+});
+
+describe('published types', () => {
+  // The declarations imported ssh2-sftp-client with `import = require`, for the type of the connection that a kill
+  // closes: a package that is only an ES module, which a strict project in TypeScript's `node16` mode cannot import
+  // so (TS1471, and TS2709 where it was used as a type).
+  test('the declarations name no package but module-core', () => {
+    const root = path.join(__dirname, '..', '..');
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'executor-ftp-dts-'));
+    try {
+      execFileSync(
+        process.execPath,
+        [require.resolve('typescript/bin/tsc'), '-p', path.join(root, 'tsconfig.build.json'), '--outDir', out],
+        { cwd: root, stdio: 'pipe' }
+      );
+      const named = fs
+        .readdirSync(out)
+        .filter(name => name.endsWith('.d.ts'))
+        .flatMap(name => {
+          const declarations = fs.readFileSync(path.join(out, name), 'utf8');
+          return [...declarations.matchAll(/(?:require\(|from |import\()'([^']+)'/g)].map(match => match[1]);
+        });
+      assert.ok(named.includes('@runnerty/module-core'), named.join(', '));
+      // (its own files and the modules of Node are not packages)
+      assert.deepEqual(
+        named.filter(name => name !== '@runnerty/module-core' && !name.startsWith('./') && !isBuiltin(name)),
+        []
+      );
+    } finally {
+      fs.rmSync(out, { recursive: true, force: true });
+    }
   });
 });

@@ -5,7 +5,7 @@
 Version for Runnerty 4.
 
 - **`@runnerty/module-core` 4** (interpreter 4).
-- **Written in TypeScript.** The package is compiled to CommonJS (`dist/`) and published with its declarations. It needs Runnerty 4, which loads a module by the `main` of its package.
+- **Written in TypeScript.** The package is compiled to CommonJS (`dist/`) and published with its declarations. It needs Runnerty 4, which loads a module by the `main` of its package. The declarations name no type of ssh2-sftp-client (a package that is only an ES module: a strict TypeScript project in `node16` mode that imported the executor failed with `TS1471` and `TS2709`).
 - Dependencies: `ssh2-sftp-client` 12.0 → 13.0 (with `ssh2` 1.17). Its API is the same; it is an ES module now and needs Node 22.12 or later (Runnerty 4 needs 24.15.0 or later).
 - The module is SFTP only, as it was: the README said so nowhere, and its examples used the port of FTP (21).
 - A command that the client does not have fails the process before connecting to the server (with the same message, `Invalid or missing command`). `connect`, `end`, `on` and `removeListener`, which open or close the connection, are not commands.
