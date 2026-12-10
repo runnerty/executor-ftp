@@ -416,6 +416,69 @@ describe('GET: the local file that was there', () => {
     assert.deepEqual(fs.readdirSync(dir), ['more.txt']);
   });
 
+  // The temporary file was created with the default permissions, and opened again: `mode` was not given to the
+  // new file (a key that only its owner must read was left 0644; 3.x created it 0600).
+  test(
+    'with writeStreamOptions.mode, a new local file has those permissions; one that is there keeps its own',
+    { skip: process.platform === 'win32' },
+    async () => {
+      remote('secret.key', 'PRIVATE');
+      const { file, dir } = lastGood('there.key');
+      fs.chmodSync(file, 0o640);
+      const cases: [string, Record<string, unknown>, number][] = [
+        ['number.key', { mode: 0o600 }, 0o600],
+        ['octal.key', { mode: '600' }, 0o600],
+        ['flags-w.key', { flags: 'w', mode: 0o600 }, 0o600],
+        ['read-only.key', { mode: 0o400 }, 0o400],
+        ['there.key', { mode: 0o600 }, 0o640]
+      ];
+      for (const [name, writeStreamOptions, mode] of cases) {
+        const destinationPath = path.join(dir, name);
+        const { settled, process } = run({
+          command: 'get',
+          sourcePath: '/secret.key',
+          destinationPath,
+          addtionalOptions: { writeStreamOptions }
+        });
+        assert.equal(await settled, 'resolved', process.err_output);
+        assert.equal(fs.statSync(destinationPath).mode & 0o777, mode, name);
+        assert.equal(fs.readFileSync(destinationPath, 'utf8'), 'PRIVATE');
+      }
+      assert.equal(fs.readdirSync(dir).length, cases.length);
+    }
+  );
+
+  // A download that is resumed writes into the local file that is there, from `start`: it went through an empty
+  // temporary file, which took its place with nothing but zeros before `start`.
+  test('with writeStreamOptions "r+" and start, the local file is written into: what it had before is kept', async () => {
+    remote('big.txt', '0123456789');
+    const { file, dir } = lastGood('big.txt');
+    fs.writeFileSync(file, '01234');
+    const { settled, process } = run({
+      command: 'get',
+      sourcePath: '/big.txt',
+      destinationPath: file,
+      addtionalOptions: { readStreamOptions: { start: 5 }, writeStreamOptions: { flags: 'r+', start: 5 } }
+    });
+    assert.equal(await settled, 'resolved', process.err_output);
+    assert.equal(fs.readFileSync(file, 'utf8'), '0123456789');
+    assert.deepEqual(fs.readdirSync(dir), ['big.txt']);
+  });
+
+  test('with writeStreamOptions "r+", a local file that is not there is not created (ENOENT, as in 3.x)', async () => {
+    remote('big.txt', '0123456789');
+    const { dir } = lastGood('other.txt');
+    const { settled, process } = run({
+      command: 'get',
+      sourcePath: '/big.txt',
+      destinationPath: path.join(dir, 'none.txt'),
+      addtionalOptions: { writeStreamOptions: { flags: 'r+' } }
+    });
+    assert.equal(await settled, 'rejected');
+    assert.match(process.err_output, /ENOENT/);
+    assert.deepEqual(fs.readdirSync(dir), ['other.txt']);
+  });
+
   // The temporary file was there already: "wx" failed every GET with EEXIST.
   test('with writeStreamOptions "wx", a file that is there is not replaced, and a new one is written', async () => {
     remote('new.txt', 'new');

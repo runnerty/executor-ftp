@@ -218,9 +218,19 @@ class FTPExecutor extends Executor<FtpParams> {
     // the options ask to append to it or not to replace it, or the temporary file cannot be made: a local file that a
     // failed GET creates is removed, one that was there before is left.)
     const getTarget = command === 'get' && typeof options.destinationPath === 'string' ? options.destinationPath : '';
-    // (flags with "a" append to the file; with "x" a file that is there is not replaced: the GET fails, as in 3.x)
+    // (flags with "a" append to the file; with "x" a file that is there is not replaced: the GET fails, as in 3.x;
+    // with "r", "r+", the file that is there is written into, from `start`: a download that is resumed)
     const writeStreamOptions = options.addtionalOptions?.writeStreamOptions;
-    const getInPlace = /[ax]/.test(String(writeStreamOptions?.flags ?? ''));
+    const getFlags = String(writeStreamOptions?.flags ?? '');
+    const getInPlace = /[ax]|^r/.test(getFlags);
+    // (the permissions of the local file, if the GET creates it: as fs takes them, a number or a text in octal)
+    const givenMode: unknown = writeStreamOptions?.mode;
+    const getMode =
+      typeof givenMode === 'number'
+        ? givenMode
+        : typeof givenMode === 'string' && /^[0-7]+$/.test(givenMode)
+          ? parseInt(givenMode, 8)
+          : undefined;
     let getOutput: ReplacedFile | undefined;
 
     // An error of the connection while no command is waiting for it (one that is waiting gets it as its error).
@@ -259,7 +269,7 @@ class FTPExecutor extends Executor<FtpParams> {
           break;
         case 'get':
           if (getTarget && !getInPlace) {
-            attempt.opening = replacedFile(getTarget).then(one => (attempt.file = one));
+            attempt.opening = replacedFile(getTarget, getMode).then(one => (attempt.file = one));
             try {
               getOutput = await attempt.opening;
             } finally {
@@ -289,13 +299,18 @@ class FTPExecutor extends Executor<FtpParams> {
             // Written in place, with the flags of the plan: whether the GET created the file is known by its open
             // (see openInPlace), and an error or a kill removes only that one. (By whether the file was there when
             // the GET started, a GET with "wx" that lost to another one, EEXIST, removed the file of the other.)
+            // With "r+" the file must be there, as in 3.x (ENOENT): it is not created, nor removed.
             let handle: fs.promises.FileHandle | undefined;
-            attempt.opening = openInPlace(getTarget, String(writeStreamOptions.flags), writeStreamOptions.mode).then(
-              one => {
-                handle = one.handle;
-                return (attempt.file = one.output);
-              }
-            );
+            const opened = getFlags.startsWith('r')
+              ? fs.promises.open(getTarget, getFlags).then(there => {
+                  const output: ReplacedFile = { file: getTarget, inPlace: true };
+                  return { output, handle: there };
+                })
+              : openInPlace(getTarget, getFlags, writeStreamOptions.mode);
+            attempt.opening = opened.then(one => {
+              handle = one.handle;
+              return (attempt.file = one.output);
+            });
             try {
               getOutput = await attempt.opening;
             } finally {
