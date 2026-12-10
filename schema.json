@@ -78,7 +78,7 @@
         },
         "addtionalOptions": {
           "type": ["object", "boolean"],
-          "description": "Opciones adicionales (mantiene nombre legado)"
+          "description": "The options of the command (legacy name, without the i): the options of get and put of the client; true, or { recursive: true }, for mkdir and rmdir; true for a delete of a file that may not be there"
         },
         "useCompression": {
           "type": ["object", "boolean"],

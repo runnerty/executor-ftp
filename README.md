@@ -5,7 +5,7 @@
   <p align="center">Smart Processes Management</p>
 </p>
 
-[![NPM version][npm-image]][npm-url] [![Downloads][downloads-image]][npm-url] [![Dependency Status][david-badge]][david-badge-url] 
+[![NPM version][npm-image]][npm-url] [![Downloads][downloads-image]][npm-url]
 <a href="#badge">
   <img alt="code style: prettier" src="https://img.shields.io/badge/code_style-prettier-ff69b4.svg">
 </a>
@@ -29,7 +29,7 @@ You can also add modules to your project with the CLI of [runnerty] 4:
 npx runnerty@next add @runnerty/executor-ftp@next
 ```
 
-This command installs the module in your project, adds example configuration in your [config.json] and creates an example plan of use.
+This command installs the module in your project.
 
 If you have installed [runnerty] globally (`npm i -g runnerty@next`) you can include the module with this command:
 
@@ -60,9 +60,10 @@ runnerty add @runnerty/executor-ftp@next
 }
 ```
 
-Notas:
-- Puedes usar `username` o `user` en la configuración; internamente se normaliza a `username`.
-- Si usas autenticación por clave, utiliza `privateKeyPath` (ruta a fichero PEM) o `privateKey` (contenido PEM). Si `privateKey` apunta a un fichero existente, se leerá automáticamente.
+Notes:
+
+- `username` and `user` are the same in the config: the executor reads either of them.
+- With a key, give `privateKeyPath` (the path of the PEM file) or `privateKey` (the PEM itself). If `privateKey` is the path of a file that exists, the file is read.
 
 ### Plan sample:
 ```json
@@ -197,7 +198,5 @@ group: // group ID
 [downloads-image]: https://img.shields.io/npm/dm/@runnerty/executor-ftp.svg
 [npm-url]: https://www.npmjs.com/package/@runnerty/executor-ftp
 [npm-image]: https://img.shields.io/npm/v/@runnerty/executor-ftp.svg
-[david-badge]: https://david-dm.org/runnerty/executor-ftp.svg
-[david-badge-url]: https://david-dm.org/runnerty/executor-ftp
 [config.json]: http://docs.runnerty.io/config/
 [plan.json]: http://docs.runnerty.io/plan/
