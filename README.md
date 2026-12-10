@@ -42,7 +42,7 @@ runnerty add @runnerty/executor-ftp@next
 {
   "id": "ftp_default",
   "type": "@runnerty-executor-ftp",
-  "host": "host.com",
+  "host": "sftp.example.com",
   "port": "22",
   "username": "user",
   "password": "1234"
@@ -53,7 +53,7 @@ runnerty add @runnerty/executor-ftp@next
 {
   "id": "ftp_default",
   "type": "@runnerty-executor-ftp",
-  "host": "host.com",
+  "host": "sftp.example.com",
   "port": "22",
   "username": "user",
   "privateKeyPath": "/privateKeys/myPrivateKey.pem"
