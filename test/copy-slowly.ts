@@ -17,7 +17,8 @@ fs.promises.rename = (async (from: fs.PathLike, to: fs.PathLike) => {
 type Write = (buffer: Buffer, offset: number, length: number, position: number) => Promise<{ bytesWritten: number }>;
 fs.promises.open = (async (target: fs.PathLike, flags?: string | number, mode?: fs.Mode) => {
   const handle = await open(target, flags, mode);
-  if (String(target) === file && flags === 'r+') {
+  // (the file is opened to be written by that copy only: the temporary file is the one opened to be read)
+  if (String(target) === file && flags !== 'r') {
     const write = handle.write.bind(handle) as unknown as Write;
     let first = true;
     (handle as unknown as { write: Write }).write = async (buffer, offset, length, position) => {

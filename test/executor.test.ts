@@ -597,8 +597,13 @@ describe('kill of an executor whose process exits when it ends (isolated)', () =
     });
     const exited = once(child, 'exit');
     // (the copy has started)
-    child.once('message', () => child.send('kill'));
+    let killed = false;
+    child.once('message', () => {
+      killed = true;
+      child.send('kill');
+    });
     assert.deepEqual(await exited, [0, null]);
+    assert.ok(killed, 'the kill came while the file was written over');
     assert.deepEqual(fs.readdirSync(dir), ['copied.bin']);
     assert.equal(fs.readFileSync(file, 'utf8'), content);
   });
